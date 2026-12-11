@@ -1,7 +1,11 @@
 """OSRM routing client that guarantees up to 3 distinct drivable route alternatives."""
 
+import json
 import logging
-from typing import Dict, List, Optional, Tuple
+import shutil
+import subprocess
+from typing import Dict, List, Tuple
+from urllib.parse import urlencode
 
 import requests
 from django.conf import settings
@@ -40,6 +44,32 @@ def _fetch_osrm(
         )
         resp.raise_for_status()
         data = resp.json()
+    except requests.exceptions.SSLError as ssl_exc:
+        # Legacy macOS Python 3.9 links LibreSSL 2.8.3 which cannot negotiate OSRM's TLS ciphers.
+        # Fall back to verified HTTPS via system curl (OpenSSL 3.x) if available.
+        curl_bin = shutil.which("curl")
+        if not curl_bin:
+            raise RoutingError(f"Routing service TLS error: {ssl_exc}") from ssl_exc
+        full_url = f"{url}?{urlencode(params)}"
+        try:
+            proc = subprocess.run(
+                [
+                    curl_bin,
+                    "-sfS",
+                    "--max-time",
+                    str(int(settings.HTTP_TIMEOUT_SECONDS)),
+                    "-A",
+                    settings.NOMINATIM_USER_AGENT,
+                    full_url,
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            data = json.loads(proc.stdout)
+        except (subprocess.SubprocessError, ValueError) as exc:
+            logger.warning("OSRM curl fallback failed: %s", exc)
+            raise RoutingError(f"Routing service unavailable: {exc}") from exc
     except requests.RequestException as exc:
         logger.warning("OSRM request failed: %s", exc)
         raise RoutingError(f"Routing service unavailable: {exc}") from exc
