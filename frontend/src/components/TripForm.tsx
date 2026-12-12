@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Calendar, Loader2, MapPin, Navigation, Scale, Sparkles, Truck } from "lucide-react";
 import { geocodeSearch } from "../api/client";
 import type { AnalyzePayload, GeocodeResult, LocationPoint } from "../types/routing";
+import { Magnet } from "./ui/Magnet";
 
 interface TripFormProps {
   onAnalyze: (payload: AnalyzePayload) => void;
@@ -308,23 +309,25 @@ export function TripForm({ onAnalyze, loading, error }: TripFormProps) {
         </div>
       )}
 
-      <button
-        type="submit"
-        disabled={loading}
-        className="flex w-full items-center justify-center gap-2 rounded-lg bg-sky-500 px-4 py-2.5 text-sm font-semibold text-slate-950 shadow-lg shadow-sky-500/20 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-60"
-      >
-        {loading ? (
-          <>
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Analyzing 3 Routes &amp; Weather…
-          </>
-        ) : (
-          <>
-            <Truck className="h-4 w-4" />
-            Analyze Routes
-          </>
-        )}
-      </button>
+      <Magnet className="w-full" strength={0.14} disabled={loading}>
+        <button
+          type="submit"
+          disabled={loading}
+          className="flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-sky-400 to-cyan-300 px-4 py-2.5 text-sm font-semibold text-slate-950 shadow-lg shadow-sky-500/20 transition hover:from-sky-300 hover:to-cyan-200 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {loading ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Analyzing 3 Routes &amp; Weather…
+            </>
+          ) : (
+            <>
+              <Truck className="h-4 w-4" />
+              Analyze Routes
+            </>
+          )}
+        </button>
+      </Magnet>
     </form>
   );
 }

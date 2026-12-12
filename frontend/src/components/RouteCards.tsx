@@ -4,6 +4,7 @@ import { useGSAP } from "@gsap/react";
 import { Award, Clock, Route as RouteIcon, ShieldAlert, Wind } from "lucide-react";
 import type { RouteOption } from "../types/routing";
 import { RISK_COLORS, formatDuration, formatEtaShort } from "../utils/riskColors";
+import { CountUp } from "./ui/CountUp";
 import { RiskBadge } from "./ui/RiskBadge";
 import { SpotlightCard } from "./ui/SpotlightCard";
 
@@ -97,7 +98,7 @@ export function RouteCards({
                   <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-400">
                     <span className="inline-flex items-center gap-1">
                       <RouteIcon className="h-3 w-3 text-slate-500" />
-                      {route.distance_miles.toFixed(1)} mi
+                      <CountUp value={route.distance_miles} decimals={1} suffix=" mi" />
                     </span>
                     <span className="inline-flex items-center gap-1">
                       <Clock className="h-3 w-3 text-slate-500" />
@@ -150,7 +151,9 @@ export function RouteCards({
                 </div>
                 <div className="rounded-md bg-slate-950/60 px-1.5 py-1">
                   <div className="text-[9px] uppercase text-slate-500">Avg Risk</div>
-                  <div className="font-semibold text-sky-300">{s.avg_risk.toFixed(2)}</div>
+                  <div className="font-semibold text-sky-300">
+                    <CountUp value={s.avg_risk} decimals={2} />
+                  </div>
                 </div>
               </div>
 
