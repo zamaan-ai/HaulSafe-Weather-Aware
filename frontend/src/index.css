@@ -105,3 +105,7 @@ input[type="range"].forecast-slider::-webkit-slider-thumb:hover {
 .sidebar-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(100, 116, 139, 0.55);
 }
+
+.haulsafe-dark-tiles {
+  filter: brightness(0.68) invert(1) contrast(1.08) hue-rotate(200deg) saturate(0.35);
+}
