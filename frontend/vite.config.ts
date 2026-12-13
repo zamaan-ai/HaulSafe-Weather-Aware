@@ -15,5 +15,14 @@ export default defineConfig({
   build: {
     outDir: "dist",
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          three: ["three"],
+          leaflet: ["leaflet", "leaflet.heat"],
+          gsap: ["gsap", "@gsap/react"],
+        },
+      },
+    },
   },
 });

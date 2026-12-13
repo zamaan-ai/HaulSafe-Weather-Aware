@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, CloudLightning, Compass, Truck } from "lucide-react";
+import { Activity, Box, CloudLightning, Compass, Map as MapIcon, Truck } from "lucide-react";
 import { analyzeRoutes, checkHealth } from "./api/client";
 import { CheckpointDetail } from "./components/CheckpointDetail";
+import { Corridor3DView } from "./components/Corridor3DView";
 import { HeatmapControls } from "./components/HeatmapControls";
 import { RiskLegend } from "./components/RiskLegend";
 import { RouteCards } from "./components/RouteCards";
@@ -26,7 +27,8 @@ export default function App() {
     routeName: string;
   } | null>(null);
 
-  // 0–48h Heatmap state
+  // 0–48h Heatmap & 2D/3D view state
+  const [viewMode, setViewMode] = useState<"2d" | "3d">("2d");
   const [heatmapVisible, setHeatmapVisible] = useState(true);
   const [heatmapMetric, setHeatmapMetric] = useState<HeatmapMetric>("risk");
   const [hourIndex, setHourIndex] = useState(0);
@@ -135,24 +137,57 @@ export default function App() {
           )}
         </aside>
 
-        {/* Right Full-Bleed Map Canvas */}
+        {/* Right Full-Bleed Map / 3D Corridor Canvas */}
         <main className="relative min-h-[420px] flex-1 bg-[#070B12]">
-          <RouteMap
-            routes={data?.routes ?? []}
-            selectedRouteId={selectedRouteId}
-            onSelectRoute={handleSelectRoute}
-            onSelectCheckpoint={handleSelectCheckpoint}
-            origin={data?.query.origin}
-            destination={data?.query.destination}
-            heatmap={data?.heatmap ?? null}
-            heatmapVisible={heatmapVisible}
-            heatmapMetric={heatmapMetric}
-            hourIndex={hourIndex}
-          />
+          {viewMode === "3d" && data?.routes?.length ? (
+            <Corridor3DView routes={data.routes} selectedRouteId={selectedRouteId} />
+          ) : (
+            <RouteMap
+              routes={data?.routes ?? []}
+              selectedRouteId={selectedRouteId}
+              onSelectRoute={handleSelectRoute}
+              onSelectCheckpoint={handleSelectCheckpoint}
+              origin={data?.query.origin}
+              destination={data?.query.destination}
+              heatmap={data?.heatmap ?? null}
+              heatmapVisible={heatmapVisible}
+              heatmapMetric={heatmapMetric}
+              hourIndex={hourIndex}
+            />
+          )}
+
+          {data?.routes?.length ? (
+            <div className="absolute left-14 top-4 z-[1000] flex items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-950/90 p-1 shadow-xl backdrop-blur-xl">
+              <button
+                type="button"
+                onClick={() => setViewMode("2d")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                  viewMode === "2d"
+                    ? "bg-sky-500/20 text-sky-200"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <MapIcon className="h-3.5 w-3.5" />
+                2D Map
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("3d")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                  viewMode === "3d"
+                    ? "bg-sky-500/20 text-sky-200"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <Box className="h-3.5 w-3.5" />
+                3D Corridor
+              </button>
+            </div>
+          ) : null}
 
           <RiskLegend />
 
-          {selectedCheckpoint && (
+          {viewMode === "2d" && selectedCheckpoint && (
             <CheckpointDetail
               checkpoint={selectedCheckpoint.checkpoint}
               routeName={selectedCheckpoint.routeName}
@@ -160,7 +195,7 @@ export default function App() {
             />
           )}
 
-          {data?.heatmap && (
+          {viewMode === "2d" && data?.heatmap && (
             <HeatmapControls
               heatmap={data.heatmap}
               visible={heatmapVisible}
