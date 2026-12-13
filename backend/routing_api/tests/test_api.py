@@ -28,6 +28,18 @@ class RoutingApiTests(SimpleTestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["status"], "ok")
 
+    def test_analyze_rejects_cross_border_route(self):
+        payload = {
+            "origin": {"lat": 39.7392, "lon": -104.9903, "label": "Denver, CO", "country_code": "US"},
+            "destination": {"lat": 43.6532, "lon": -79.3832, "label": "Toronto, ON", "country_code": "CA"},
+            "departure_time": "2026-12-12T08:00:00Z",
+            "load_weight_lbs": 35000,
+            "interval_miles": 25,
+        }
+        resp = self.client.post("/api/routes/analyze/", data=payload, format="json")
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("same country", resp.json()["detail"])
+
     def test_analyze_rejects_invalid_interval(self):
         payload = {
             "origin": {"lat": 39.7392, "lon": -104.9903, "label": "Denver, CO"},

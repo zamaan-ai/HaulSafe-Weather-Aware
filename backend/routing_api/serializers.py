@@ -5,6 +5,7 @@ class CoordinateSerializer(serializers.Serializer):
     lat = serializers.FloatField(min_value=-85.0, max_value=85.0)
     lon = serializers.FloatField(min_value=-180.0, max_value=180.0)
     label = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    country_code = serializers.CharField(max_length=8, required=False, allow_blank=True, default="")
 
 
 class AnalyzeRoutesRequestSerializer(serializers.Serializer):

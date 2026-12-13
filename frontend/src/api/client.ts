@@ -11,9 +11,17 @@ export async function checkHealth(): Promise<boolean> {
   }
 }
 
-export async function geocodeSearch(query: string, signal?: AbortSignal): Promise<GeocodeResult[]> {
+export async function geocodeSearch(
+  query: string,
+  signal?: AbortSignal,
+  countryCode?: string
+): Promise<GeocodeResult[]> {
   if (query.trim().length < 2) return [];
-  const res = await fetch(`${API_BASE}/api/geocode/?q=${encodeURIComponent(query.trim())}`, {
+  const params = new URLSearchParams({ q: query.trim() });
+  if (countryCode) {
+    params.set("country_code", countryCode);
+  }
+  const res = await fetch(`${API_BASE}/api/geocode/?${params.toString()}`, {
     signal,
   });
   if (!res.ok) return [];

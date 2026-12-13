@@ -74,8 +74,8 @@ export function RouteMap({
 
     const renderer = L.canvas({ padding: 0.4 });
     const map = L.map(el, {
-      center: [39.5, -98.35],
-      zoom: 4,
+      center: [25, 10],
+      zoom: 2,
       zoomControl: true,
       preferCanvas: true,
       renderer,

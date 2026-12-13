@@ -12,22 +12,22 @@ interface TripFormProps {
 
 const CORRIDOR_PRESETS: { label: string; origin: LocationPoint; dest: LocationPoint; load: number }[] = [
   {
-    label: "Denver → Omaha",
-    origin: { lat: 39.7392, lon: -104.9903, label: "Denver, CO" },
-    dest: { lat: 41.2565, lon: -95.9345, label: "Omaha, NE" },
+    label: "Denver → Omaha (US)",
+    origin: { lat: 39.7392, lon: -104.9903, label: "Denver, CO", country_code: "US" },
+    dest: { lat: 41.2565, lon: -95.9345, label: "Omaha, NE", country_code: "US" },
     load: 42000,
   },
   {
-    label: "Chicago → Atlanta",
-    origin: { lat: 41.8781, lon: -87.6298, label: "Chicago, IL" },
-    dest: { lat: 33.749, lon: -84.388, label: "Atlanta, GA" },
+    label: "Berlin → Munich (DE)",
+    origin: { lat: 52.52, lon: 13.405, label: "Berlin, Germany", country_code: "DE" },
+    dest: { lat: 48.1351, lon: 11.582, label: "Munich, Germany", country_code: "DE" },
     load: 36000,
   },
   {
-    label: "Seattle → Salt Lake",
-    origin: { lat: 47.6062, lon: -122.3321, label: "Seattle, WA" },
-    dest: { lat: 40.7608, lon: -111.891, label: "Salt Lake City, UT" },
-    load: 45000,
+    label: "Delhi → Mumbai (IN)",
+    origin: { lat: 28.6139, lon: 77.209, label: "New Delhi, India", country_code: "IN" },
+    dest: { lat: 19.076, lon: 72.8777, label: "Mumbai, India", country_code: "IN" },
+    load: 40000,
   },
 ];
 
@@ -50,10 +50,11 @@ interface LocationFieldProps {
   label: string;
   icon: "origin" | "dest";
   value: LocationPoint;
+  countryFilter?: string;
   onChange: (point: LocationPoint) => void;
 }
 
-function LocationField({ id, label, icon, value, onChange }: LocationFieldProps) {
+function LocationField({ id, label, icon, value, countryFilter, onChange }: LocationFieldProps) {
   const [query, setQuery] = useState(value.label);
   const [results, setResults] = useState<GeocodeResult[]>([]);
   const [open, setOpen] = useState(false);
@@ -89,7 +90,7 @@ function LocationField({ id, label, icon, value, onChange }: LocationFieldProps)
     const timer = window.setTimeout(async () => {
       setSearching(true);
       try {
-        const items = await geocodeSearch(query, controller.signal);
+        const items = await geocodeSearch(query, controller.signal, countryFilter);
         setResults(items);
         setOpen(true);
       } catch {
@@ -103,18 +104,25 @@ function LocationField({ id, label, icon, value, onChange }: LocationFieldProps)
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query]);
+  }, [query, countryFilter]);
 
   return (
     <div ref={wrapRef} className="relative">
-      <label htmlFor={id} className="mb-1 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-400">
-        {icon === "origin" ? (
-          <Navigation className="h-3 w-3 text-emerald-400" />
-        ) : (
-          <MapPin className="h-3 w-3 text-rose-400" />
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <label htmlFor={id} className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-400">
+          {icon === "origin" ? (
+            <Navigation className="h-3 w-3 text-emerald-400" />
+          ) : (
+            <MapPin className="h-3 w-3 text-rose-400" />
+          )}
+          {label}
+        </label>
+        {value.country_code && (
+          <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300">
+            {countryFilter ? `Domestic · ${value.country_code}` : value.country_code}
+          </span>
         )}
-        {label}
-      </label>
+      </div>
       <div className="relative">
         <input
           id={id}
@@ -122,7 +130,7 @@ function LocationField({ id, label, icon, value, onChange }: LocationFieldProps)
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onFocus={() => results.length > 0 && setOpen(true)}
-          placeholder="Search city or address..."
+          placeholder={countryFilter ? `Search city in ${countryFilter}...` : "Search any city worldwide..."}
           className="w-full rounded-lg border border-slate-700/80 bg-slate-950/80 px-3 py-2 pr-8 text-sm text-slate-100 placeholder-slate-500 transition focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-400/50"
           autoComplete="off"
         />
@@ -140,13 +148,26 @@ function LocationField({ id, label, icon, value, onChange }: LocationFieldProps)
                   skipSearchRef.current = true;
                   const shortLabel = item.label.split(",").slice(0, 2).join(",").trim();
                   setQuery(shortLabel);
-                  onChange({ lat: item.lat, lon: item.lon, label: shortLabel });
+                  onChange({
+                    lat: item.lat,
+                    lon: item.lon,
+                    label: shortLabel,
+                    country_code: item.country_code,
+                    country: item.country,
+                  });
                   setOpen(false);
                 }}
-                className="w-full rounded-md px-2.5 py-2 text-left text-xs text-slate-200 transition hover:bg-slate-800"
+                className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs text-slate-200 transition hover:bg-slate-800"
               >
-                <div className="truncate font-medium">{item.label.split(",")[0]}</div>
-                <div className="truncate text-[10px] text-slate-400">{item.label}</div>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-medium">{item.label.split(",")[0]}</div>
+                  <div className="truncate text-[10px] text-slate-400">{item.label}</div>
+                </div>
+                {item.country_code && (
+                  <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                    {item.country_code}
+                  </span>
+                )}
               </button>
             </li>
           ))}
@@ -164,9 +185,15 @@ export function TripForm({ onAnalyze, loading, error }: TripFormProps) {
   const [intervalMiles, setIntervalMiles] = useState<10 | 25 | 50>(25);
 
   const numericLoad = Math.max(0, Number(loadWeight) || 0);
+  const crossBorder = Boolean(
+    origin.country_code &&
+      destination.country_code &&
+      origin.country_code !== destination.country_code
+  );
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (crossBorder) return;
     const dt = new Date(departureLocal);
     const isoUtc = Number.isNaN(dt.getTime()) ? new Date().toISOString() : dt.toISOString();
     onAnalyze({
@@ -229,8 +256,15 @@ export function TripForm({ onAnalyze, loading, error }: TripFormProps) {
         label="Destination"
         icon="dest"
         value={destination}
+        countryFilter={origin.country_code}
         onChange={setDestination}
       />
+
+      {origin.country_code && destination.country_code && origin.country_code !== destination.country_code && (
+        <div className="rounded-lg border border-red-500/35 bg-red-500/15 px-3 py-2 text-xs text-red-200">
+          Origin ({origin.country_code}) and Destination ({destination.country_code}) must be in the same country. Please choose a destination in {origin.country_code}.
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
@@ -309,10 +343,10 @@ export function TripForm({ onAnalyze, loading, error }: TripFormProps) {
         </div>
       )}
 
-      <Magnet className="w-full" strength={0.14} disabled={loading}>
+      <Magnet className="w-full" strength={0.14} disabled={loading || crossBorder}>
         <button
           type="submit"
-          disabled={loading}
+          disabled={loading || crossBorder}
           className="flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-sky-400 to-cyan-300 px-4 py-2.5 text-sm font-semibold text-slate-950 shadow-lg shadow-sky-500/20 transition hover:from-sky-300 hover:to-cyan-200 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {loading ? (

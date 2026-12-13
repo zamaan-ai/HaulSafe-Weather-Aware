@@ -9,7 +9,7 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from .serializers import AnalyzeRoutesRequestSerializer
-from .services.geocoding import GeocodingError, search_locations
+from .services.geocoding import GeocodingError, reverse_country_code, search_locations
 from .services.geometry import (
     deduplicate_corridor_points,
     sample_checkpoints,
@@ -36,10 +36,11 @@ def health_check(_request):
 @api_view(["GET"])
 def geocode_view(request):
     query = request.query_params.get("q", "").strip()
+    country_code = request.query_params.get("country_code", "").strip() or None
     if len(query) < 2:
         return Response({"results": []})
     try:
-        results = search_locations(query, limit=6)
+        results = search_locations(query, limit=6, country_code=country_code)
     except GeocodingError as exc:
         return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
     return Response({"results": results})
@@ -67,6 +68,24 @@ def analyze_routes_view(request):
 
     origin_pt = (origin["lat"], origin["lon"])
     dest_pt = (dest["lat"], dest["lon"])
+
+    # Enforce domestic-only routing (travel must start and conclude within the same country).
+    origin_cc = (origin.get("country_code") or "").strip().upper() or reverse_country_code(
+        origin_pt[0], origin_pt[1]
+    )
+    dest_cc = (dest.get("country_code") or "").strip().upper() or reverse_country_code(
+        dest_pt[0], dest_pt[1]
+    )
+    if origin_cc and dest_cc and origin_cc != dest_cc:
+        return Response(
+            {
+                "detail": (
+                    f"Cross-border routing is not supported: Origin is in {origin_cc} "
+                    f"and Destination is in {dest_cc}. Travel must start and conclude within the same country."
+                )
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     try:
         raw_routes = get_three_routes(origin_pt, dest_pt, target_count=3)

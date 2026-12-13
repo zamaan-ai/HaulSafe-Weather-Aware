@@ -8,6 +8,8 @@ export interface LocationPoint {
   lat: number;
   lon: number;
   label: string;
+  country_code?: string;
+  country?: string;
 }
 
 export interface GeocodeResult {
@@ -15,6 +17,8 @@ export interface GeocodeResult {
   lat: number;
   lon: number;
   type: string;
+  country_code?: string;
+  country?: string;
 }
 
 export interface Checkpoint {
