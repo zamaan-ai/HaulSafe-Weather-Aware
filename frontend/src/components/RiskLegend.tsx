@@ -8,7 +8,7 @@ export function RiskLegend() {
   return (
     <div className="absolute right-4 top-4 z-[1000] rounded-xl border border-slate-700/80 bg-slate-950/90 px-3 py-2 shadow-xl backdrop-blur-xl">
       <div className="flex items-center gap-3">
-        <div className="flex flex-wrap items-center gap-2.5 text-[11px] font-medium text-slate-300">
+        <div className="hidden flex-wrap items-center gap-2.5 text-[11px] font-medium text-slate-300 md:flex">
           {RISK_META.map((item) => (
             <span key={item.level} className="inline-flex items-center gap-1.5">
               <span
