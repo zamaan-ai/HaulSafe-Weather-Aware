@@ -65,6 +65,7 @@ function LocationField({ id, label, icon, value, countryFilter, onChange }: Loca
   useEffect(() => {
     skipSearchRef.current = true;
     setQuery(value.label);
+    setOpen(false);
   }, [value.label]);
 
   useEffect(() => {
