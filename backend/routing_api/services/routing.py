@@ -3,7 +3,9 @@
 import json
 import logging
 import shutil
+import ssl
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, List, Tuple
 from urllib.parse import urlencode
 
@@ -16,6 +18,8 @@ from .geometry import compute_detour_waypoint, routes_are_similar
 logger = logging.getLogger(__name__)
 
 METERS_PER_MILE = 1609.344
+_USE_CURL_FOR_OSRM = "LibreSSL 2.8" in ssl.OPENSSL_VERSION and bool(shutil.which("curl"))
+_HTTP_SESSION = requests.Session()
 
 
 class RoutingError(RuntimeError):
@@ -35,21 +39,8 @@ def _fetch_osrm(
         "alternatives": "3" if alternatives else "false",
         "steps": "false",
     }
-    try:
-        resp = requests.get(
-            url,
-            params=params,
-            headers={"User-Agent": settings.NOMINATIM_USER_AGENT},
-            timeout=settings.HTTP_TIMEOUT_SECONDS,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-    except requests.exceptions.SSLError as ssl_exc:
-        # Legacy macOS Python 3.9 links LibreSSL 2.8.3 which cannot negotiate OSRM's TLS ciphers.
-        # Fall back to verified HTTPS via system curl (OpenSSL 3.x) if available.
+    if _USE_CURL_FOR_OSRM:
         curl_bin = shutil.which("curl")
-        if not curl_bin:
-            raise RoutingError(f"Routing service TLS error: {ssl_exc}") from ssl_exc
         full_url = f"{url}?{urlencode(params)}"
         try:
             proc = subprocess.run(
@@ -68,11 +59,21 @@ def _fetch_osrm(
             )
             data = json.loads(proc.stdout)
         except (subprocess.SubprocessError, ValueError) as exc:
-            logger.warning("OSRM curl fallback failed: %s", exc)
+            logger.warning("OSRM curl request failed: %s", exc)
             raise RoutingError(f"Routing service unavailable: {exc}") from exc
-    except requests.RequestException as exc:
-        logger.warning("OSRM request failed: %s", exc)
-        raise RoutingError(f"Routing service unavailable: {exc}") from exc
+    else:
+        try:
+            resp = _HTTP_SESSION.get(
+                url,
+                params=params,
+                headers={"User-Agent": settings.NOMINATIM_USER_AGENT},
+                timeout=settings.HTTP_TIMEOUT_SECONDS,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        except requests.RequestException as exc:
+            logger.warning("OSRM request failed: %s", exc)
+            raise RoutingError(f"Routing service unavailable: {exc}") from exc
 
     if data.get("code") != "Ok" or not data.get("routes"):
         return []
@@ -152,31 +153,36 @@ def get_three_routes(
         if _is_distinct(cand, selected):
             selected.append(cand)
 
-    # If OSRM returned fewer than 3 distinct routes, probe perpendicular midpoint detours.
-    detour_specs: List[Tuple[float, float]] = [
-        (0.18, 0.50),
-        (-0.18, 0.50),
-        (0.28, 0.45),
-        (-0.28, 0.55),
-        (0.35, 0.50),
-        (-0.35, 0.50),
+    # If OSRM returned fewer than 3 distinct routes, probe perpendicular midpoint detours in parallel pairs.
+    detour_pairs: List[List[Tuple[float, float]]] = [
+        [(0.18, 0.50), (-0.18, 0.50)],
+        [(0.28, 0.45), (-0.28, 0.55)],
+        [(0.35, 0.50), (-0.35, 0.50)],
     ]
-    for offset, along in detour_specs:
-        if len(selected) >= target_count:
-            break
+
+    def _probe_detour(spec: Tuple[float, float]) -> List[Dict]:
+        offset, along = spec
         via = compute_detour_waypoint(origin, destination, offset_fraction=offset, along_fraction=along)
         try:
-            detour_routes = _fetch_osrm([origin, via, destination], alternatives=False)
+            return _fetch_osrm([origin, via, destination], alternatives=False)
         except RoutingError:
-            continue
-        if not detour_routes:
-            continue
-        cand = detour_routes[0]
-        # Avoid absurdly long detours (> 1.65x direct distance)
-        if cand["distance_miles"] > selected[0]["distance_miles"] * 1.65:
-            continue
-        if _is_distinct(cand, selected):
-            selected.append(cand)
+            return []
+
+    for pair in detour_pairs:
+        if len(selected) >= target_count:
+            break
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            pair_results = list(pool.map(_probe_detour, pair))
+        for detour_routes in pair_results:
+            if len(selected) >= target_count:
+                break
+            if not detour_routes:
+                continue
+            cand = detour_routes[0]
+            if cand["distance_miles"] > selected[0]["distance_miles"] * 1.65:
+                continue
+            if _is_distinct(cand, selected):
+                selected.append(cand)
 
     result = _label_routes(selected[:target_count])
     cache.set(cache_key, result, timeout=1800)

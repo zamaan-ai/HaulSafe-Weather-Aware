@@ -2,6 +2,7 @@
 
 import hashlib
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Sequence, Tuple
 
@@ -137,14 +138,18 @@ def fetch_hourly_forecasts(
     points: Sequence[Tuple[float, float]],
     forecast_days: int = 7,
 ) -> List[Dict]:
-    """Fetch hourly forecasts for any number of (lat, lon) points in chunked batches."""
+    """Fetch hourly forecasts for any number of (lat, lon) points in parallel chunked batches."""
     if not points:
         return []
     days = max(3, min(16, int(forecast_days)))
+    chunks = [points[i : i + CHUNK_SIZE] for i in range(0, len(points), CHUNK_SIZE)]
+    if len(chunks) == 1:
+        return _fetch_chunk(chunks[0], days)
+
     results: List[Dict] = []
-    for i in range(0, len(points), CHUNK_SIZE):
-        chunk = points[i : i + CHUNK_SIZE]
-        results.extend(_fetch_chunk(chunk, days))
+    with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as pool:
+        for chunk_res in pool.map(lambda c: _fetch_chunk(c, days), chunks):
+            results.extend(chunk_res)
     return results
 
 

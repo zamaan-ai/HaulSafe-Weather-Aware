@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { Activity, Box, CloudLightning, Compass, Map as MapIcon, Truck } from "lucide-react";
 import { analyzeRoutes, checkHealth } from "./api/client";
 import { CheckpointDetail } from "./components/CheckpointDetail";
-import { Corridor3DView } from "./components/Corridor3DView";
 import { HeatmapControls } from "./components/HeatmapControls";
 import { RiskLegend } from "./components/RiskLegend";
 import { RouteCards } from "./components/RouteCards";
 import { RouteMap } from "./components/RouteMap";
 import { TripForm } from "./components/TripForm";
 import { AmbientBackdrop } from "./components/ui/AmbientBackdrop";
+
+const Corridor3DView = lazy(() =>
+  import("./components/Corridor3DView").then((m) => ({ default: m.Corridor3DView }))
+);
 import type {
   AnalyzePayload,
   AnalyzeResponse,
@@ -140,7 +143,15 @@ export default function App() {
         {/* Right Full-Bleed Map / 3D Corridor Canvas */}
         <main className="relative min-h-[420px] flex-1 bg-[#070B12]">
           {viewMode === "3d" && data?.routes?.length ? (
-            <Corridor3DView routes={data.routes} selectedRouteId={selectedRouteId} />
+            <Suspense
+              fallback={
+                <div className="flex h-full w-full items-center justify-center text-xs text-slate-400">
+                  Loading 3D Corridor…
+                </div>
+              }
+            >
+              <Corridor3DView routes={data.routes} selectedRouteId={selectedRouteId} />
+            </Suspense>
           ) : (
             <RouteMap
               routes={data?.routes ?? []}

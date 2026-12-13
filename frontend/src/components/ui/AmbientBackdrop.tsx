@@ -1,5 +1,4 @@
 import { useEffect, useRef } from "react";
-import * as THREE from "three";
 
 interface VantaEffect {
   destroy: () => void;
@@ -22,8 +21,8 @@ export function AmbientBackdrop() {
     let effect: VantaEffect | null = null;
     let active = true;
 
-    import("vanta/dist/vanta.fog.min")
-      .then((mod) => {
+    Promise.all([import("three"), import("vanta/dist/vanta.fog.min")])
+      .then(([THREE, mod]) => {
         if (!active || !containerRef.current) return;
         const FOG = mod.default as (opts: Record<string, unknown>) => VantaEffect;
         try {

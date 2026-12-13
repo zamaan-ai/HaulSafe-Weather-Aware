@@ -64,6 +64,7 @@ export function RouteMap({
   const checkpointsLayerRef = useRef<L.LayerGroup | null>(null);
   const pinsLayerRef = useRef<L.LayerGroup | null>(null);
   const heatLayerRef = useRef<L.HeatLayer | null>(null);
+  const lastHeatMetricRef = useRef<HeatmapMetric | null>(null);
   const canvasRendererRef = useRef<L.Canvas | null>(null);
   const lastFitSignatureRef = useRef<string>("");
 
@@ -266,8 +267,12 @@ export function RouteMap({
 
     if (!heatLayerRef.current) {
       heatLayerRef.current = L.heatLayer(tuples, options).addTo(map);
+      lastHeatMetricRef.current = heatmapMetric;
     } else {
-      heatLayerRef.current.setOptions(options);
+      if (lastHeatMetricRef.current !== heatmapMetric) {
+        heatLayerRef.current.setOptions(options);
+        lastHeatMetricRef.current = heatmapMetric;
+      }
       heatLayerRef.current.setLatLngs(tuples);
     }
   }, [heatmap, heatmapVisible, heatmapMetric, hourIndex]);
