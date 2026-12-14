@@ -1,8 +1,12 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
-import "leaflet.heat";
 import type { Checkpoint, HeatmapData, HeatmapMetric, LocationPoint, RouteOption } from "../types/routing";
 import { RISK_COLORS, ROUTE_PALETTE, formatEtaShort } from "../utils/riskColors";
+
+// Ensure global L is defined before leaflet.heat (UMD plugin) is dynamically loaded.
+if (typeof window !== "undefined") {
+  (window as unknown as { L: typeof L }).L = L;
+}
 
 interface RouteMapProps {
   routes: RouteOption[];
@@ -265,16 +269,28 @@ export function RouteMap({
       gradient: HEAT_GRADIENTS[heatmapMetric],
     };
 
-    if (!heatLayerRef.current) {
-      heatLayerRef.current = L.heatLayer(tuples, options).addTo(map);
-      lastHeatMetricRef.current = heatmapMetric;
-    } else {
-      if (lastHeatMetricRef.current !== heatmapMetric) {
-        heatLayerRef.current.setOptions(options);
+    let cancelled = false;
+
+    const applyHeatmap = async () => {
+      if (!heatLayerRef.current) {
+        await import("leaflet.heat");
+        if (cancelled || !mapRef.current) return;
+        heatLayerRef.current = L.heatLayer(tuples, options).addTo(mapRef.current);
         lastHeatMetricRef.current = heatmapMetric;
+      } else {
+        if (lastHeatMetricRef.current !== heatmapMetric) {
+          heatLayerRef.current.setOptions(options);
+          lastHeatMetricRef.current = heatmapMetric;
+        }
+        heatLayerRef.current.setLatLngs(tuples);
       }
-      heatLayerRef.current.setLatLngs(tuples);
-    }
+    };
+
+    applyHeatmap();
+
+    return () => {
+      cancelled = true;
+    };
   }, [heatmap, heatmapVisible, heatmapMetric, hourIndex]);
 
   return <div ref={containerRef} className="h-full w-full" aria-label="Interactive truck routing map" />;

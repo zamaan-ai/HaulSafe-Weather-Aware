@@ -19,7 +19,7 @@ export default defineConfig({
       output: {
         manualChunks: {
           three: ["three"],
-          leaflet: ["leaflet", "leaflet.heat"],
+          leaflet: ["leaflet"],
           gsap: ["gsap", "@gsap/react"],
         },
       },
