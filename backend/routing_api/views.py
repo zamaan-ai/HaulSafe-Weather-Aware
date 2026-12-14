@@ -105,11 +105,12 @@ def analyze_routes_view(request):
             all_cp_coords.append(pt)
             all_corridor_coords.append(pt)
 
-    # Deduplicate checkpoint weather lookups (rounded to ~0.01 deg ~0.6 mi) to minimize calls.
+    # Deduplicate checkpoint weather lookups (rounded to 0.1 deg ~6 mi, matching Open-Meteo grid)
+    # to minimize API call weight and avoid shared-IP rate limits.
     coord_index: Dict[Tuple[float, float], int] = {}
     unique_points: List[Tuple[float, float]] = []
     for lat, lon in all_cp_coords:
-        key = (round(lat, 2), round(lon, 2))
+        key = (round(lat, 1), round(lon, 1))
         if key not in coord_index:
             coord_index[key] = len(unique_points)
             unique_points.append((lat, lon))
@@ -134,7 +135,7 @@ def analyze_routes_view(request):
         for cp in cps:
             ratio = min(1.0, max(0.0, cp["mile"] / denom_mi))
             eta_dt = departure_dt + timedelta(minutes=duration_min * ratio)
-            key = (round(cp["lat"], 2), round(cp["lon"], 2))
+            key = (round(cp["lat"], 1), round(cp["lon"], 1))
             series = forecasts[coord_index[key]]
             wx = sample_at_timestamp(series, eta_dt)
             risk = evaluate_checkpoint_risk(
@@ -176,7 +177,7 @@ def analyze_routes_view(request):
     )
     heatmap_series = []
     for lat, lon in heatmap_points:
-        key = (round(lat, 2), round(lon, 2))
+        key = (round(lat, 1), round(lon, 1))
         if key in coord_index:
             heatmap_series.append(forecasts[coord_index[key]])
         else:

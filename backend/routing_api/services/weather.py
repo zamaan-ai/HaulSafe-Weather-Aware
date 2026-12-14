@@ -2,7 +2,7 @@
 
 import hashlib
 import logging
-from concurrent.futures import ThreadPoolExecutor
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Sequence, Tuple
 
@@ -65,18 +65,37 @@ def _fetch_chunk(points: Sequence[Tuple[float, float]], forecast_days: int) -> L
         "timezone": "UTC",
     }
 
-    try:
-        resp = requests.get(
-            settings.OPEN_METEO_BASE_URL,
-            params=params,
-            headers={"User-Agent": settings.NOMINATIM_USER_AGENT},
-            timeout=settings.HTTP_TIMEOUT_SECONDS,
-        )
-        resp.raise_for_status()
-        payload = resp.json()
-    except requests.RequestException as exc:
-        logger.warning("Open-Meteo batch request failed: %s", exc)
-        raise WeatherError(f"Weather forecast service unavailable: {exc}") from exc
+    payload = None
+    last_exc: Exception = RuntimeError("Unknown weather error")
+    for attempt in range(3):
+        try:
+            resp = requests.get(
+                settings.OPEN_METEO_BASE_URL,
+                params=params,
+                headers={"User-Agent": settings.NOMINATIM_USER_AGENT},
+                timeout=settings.HTTP_TIMEOUT_SECONDS,
+            )
+            if resp.status_code == 429 and attempt < 2:
+                retry_after = float(resp.headers.get("Retry-After", 1.2 * (attempt + 1)))
+                time.sleep(min(4.0, retry_after))
+                continue
+            resp.raise_for_status()
+            payload = resp.json()
+            break
+        except requests.RequestException as exc:
+            last_exc = exc
+            if attempt < 2:
+                time.sleep(0.8 * (attempt + 1))
+                continue
+            logger.warning("Open-Meteo batch request failed: %s", exc)
+            if getattr(getattr(exc, "response", None), "status_code", None) == 429:
+                raise WeatherError(
+                    "Weather forecast provider is temporarily rate-limited. Please wait a few seconds and try again."
+                ) from exc
+            raise WeatherError("Weather forecast service is temporarily unavailable. Please try again.") from exc
+
+    if payload is None:
+        raise WeatherError("Weather forecast service is temporarily unavailable.") from last_exc
 
     # Open-Meteo returns a dict for 1 point and a list of dicts for multiple points.
     items = payload if isinstance(payload, list) else [payload]
@@ -136,20 +155,18 @@ def _fetch_chunk(points: Sequence[Tuple[float, float]], forecast_days: int) -> L
 
 def fetch_hourly_forecasts(
     points: Sequence[Tuple[float, float]],
-    forecast_days: int = 7,
+    forecast_days: int = 4,
 ) -> List[Dict]:
-    """Fetch hourly forecasts for any number of (lat, lon) points in parallel chunked batches."""
+    """Fetch hourly forecasts for any number of (lat, lon) points in chunked batches."""
     if not points:
         return []
     days = max(3, min(16, int(forecast_days)))
     chunks = [points[i : i + CHUNK_SIZE] for i in range(0, len(points), CHUNK_SIZE)]
-    if len(chunks) == 1:
-        return _fetch_chunk(chunks[0], days)
-
     results: List[Dict] = []
-    with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as pool:
-        for chunk_res in pool.map(lambda c: _fetch_chunk(c, days), chunks):
-            results.extend(chunk_res)
+    for idx, chunk in enumerate(chunks):
+        if idx > 0:
+            time.sleep(0.2)
+        results.extend(_fetch_chunk(chunk, days))
     return results
 
 
