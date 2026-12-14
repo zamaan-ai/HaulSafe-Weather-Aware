@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Sequence, Tuple
 
@@ -15,8 +16,11 @@ from .risk import evaluate_checkpoint_risk
 logger = logging.getLogger(__name__)
 
 CM_TO_INCHES = 1.0 / 2.54
+MM_TO_INCHES = 1.0 / 25.4
+MS_TO_MPH = 2.23693629
 CHUNK_SIZE = 40
 HEATMAP_HOURS = 49  # hours 0..48 inclusive
+METNO_BASE_URL = "https://api.met.no/weatherapi/locationforecast/2.0/compact"
 
 
 class WeatherError(RuntimeError):
@@ -67,7 +71,7 @@ def _fetch_chunk(points: Sequence[Tuple[float, float]], forecast_days: int) -> L
 
     payload = None
     last_exc: Exception = RuntimeError("Unknown weather error")
-    for attempt in range(3):
+    for attempt in range(2):
         try:
             resp = requests.get(
                 settings.OPEN_METEO_BASE_URL,
@@ -75,24 +79,21 @@ def _fetch_chunk(points: Sequence[Tuple[float, float]], forecast_days: int) -> L
                 headers={"User-Agent": settings.NOMINATIM_USER_AGENT},
                 timeout=settings.HTTP_TIMEOUT_SECONDS,
             )
-            if resp.status_code == 429 and attempt < 2:
-                retry_after = float(resp.headers.get("Retry-After", 1.2 * (attempt + 1)))
-                time.sleep(min(4.0, retry_after))
-                continue
+            if resp.status_code == 429:
+                if attempt == 0:
+                    time.sleep(0.5)
+                    continue
+                raise WeatherError("Open-Meteo rate-limited (429)")
             resp.raise_for_status()
             payload = resp.json()
             break
         except requests.RequestException as exc:
             last_exc = exc
-            if attempt < 2:
-                time.sleep(0.8 * (attempt + 1))
+            if attempt == 0:
+                time.sleep(0.4)
                 continue
             logger.warning("Open-Meteo batch request failed: %s", exc)
-            if getattr(getattr(exc, "response", None), "status_code", None) == 429:
-                raise WeatherError(
-                    "Weather forecast provider is temporarily rate-limited. Please wait a few seconds and try again."
-                ) from exc
-            raise WeatherError("Weather forecast service is temporarily unavailable. Please try again.") from exc
+            raise WeatherError("Weather forecast service unavailable") from exc
 
     if payload is None:
         raise WeatherError("Weather forecast service is temporarily unavailable.") from last_exc
@@ -153,21 +154,122 @@ def _fetch_chunk(points: Sequence[Tuple[float, float]], forecast_days: int) -> L
     return normalized
 
 
+def _fetch_metno_point(lat: float, lon: float) -> Dict:
+    """Fetch hourly forecast for one point from MET Norway (zero-key global fallback)."""
+    cache_key = f"metno:{round(lat, 2)}:{round(lon, 2)}"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    resp = requests.get(
+        METNO_BASE_URL,
+        params={"lat": f"{lat:.4f}", "lon": f"{lon:.4f}"},
+        headers={"User-Agent": settings.NOMINATIM_USER_AGENT},
+        timeout=settings.HTTP_TIMEOUT_SECONDS,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    timeseries = (data.get("properties") or {}).get("timeseries") or []
+
+    parsed_times: List[str] = []
+    index_by_iso: Dict[str, int] = {}
+    wind_mph: List[float] = []
+    wind_gusts_mph: List[float] = []
+    rain_in_hr: List[float] = []
+    snow_in_hr: List[float] = []
+    temp_f: List[float] = []
+
+    for idx, entry in enumerate(timeseries):
+        dt = _parse_iso_utc(entry["time"])
+        iso_key = dt.strftime("%Y-%m-%dT%H:00:00Z")
+        index_by_iso[iso_key] = idx
+        parsed_times.append(iso_key)
+
+        block = entry.get("data") or {}
+        instant = (block.get("instant") or {}).get("details") or {}
+        w_ms = float(instant.get("wind_speed") or 0.0)
+        w_mph = round(w_ms * MS_TO_MPH, 2)
+        wind_mph.append(w_mph)
+        wind_gusts_mph.append(round(w_mph * 1.25, 2))
+
+        t_c = float(instant.get("air_temperature") or 10.0)
+        temp_f.append(round(t_c * 9.0 / 5.0 + 32.0, 1))
+
+        next_1h = block.get("next_1_hours") or {}
+        next_6h = block.get("next_6_hours") or {}
+        precip_mm = float((next_1h.get("details") or {}).get("precipitation_amount") or 0.0)
+        symbol = str((next_1h.get("summary") or {}).get("symbol_code") or "")
+        if not next_1h and next_6h:
+            precip_mm = float((next_6h.get("details") or {}).get("precipitation_amount") or 0.0) / 6.0
+            symbol = str((next_6h.get("summary") or {}).get("symbol_code") or "")
+
+        precip_in = round(max(0.0, precip_mm * MM_TO_INCHES), 3)
+        if "snow" in symbol or (t_c <= 0.5 and precip_in > 0):
+            # Approximate snow-water equivalent (10:1 snow depth ratio) when snowing
+            snow_in_hr.append(round(precip_in * 10.0, 3))
+            rain_in_hr.append(0.0)
+        else:
+            rain_in_hr.append(precip_in)
+            snow_in_hr.append(0.0)
+
+    series = {
+        "times": parsed_times,
+        "index_by_iso": index_by_iso,
+        "wind_mph": wind_mph,
+        "wind_gusts_mph": wind_gusts_mph,
+        "snow_in_hr": snow_in_hr,
+        "rain_in_hr": rain_in_hr,
+        "temp_f": temp_f,
+    }
+    cache.set(cache_key, series, timeout=900)
+    return series
+
+
+def _fetch_metno_fallback(points: Sequence[Tuple[float, float]]) -> List[Dict]:
+    """Fetch MET Norway forecasts for a coarse grid of `points` and map all points cleanly."""
+    # Coarse-bucket to 0.5 deg (~30 mi) so we make at most ~12-18 fast parallel requests
+    grid_keys: List[Tuple[float, float]] = []
+    grid_idx_by_key: Dict[Tuple[float, float], int] = {}
+    point_to_grid: List[int] = []
+
+    for lat, lon in points:
+        gkey = (round(lat * 2) / 2.0, round(lon * 2) / 2.0)
+        if gkey not in grid_idx_by_key:
+            grid_idx_by_key[gkey] = len(grid_keys)
+            grid_keys.append((lat, lon))
+        point_to_grid.append(grid_idx_by_key[gkey])
+
+    try:
+        with ThreadPoolExecutor(max_workers=min(6, len(grid_keys))) as pool:
+            grid_series = list(pool.map(lambda pt: _fetch_metno_point(pt[0], pt[1]), grid_keys))
+    except requests.RequestException as exc:
+        logger.warning("MET Norway fallback failed: %s", exc)
+        raise WeatherError(
+            "Weather forecast providers are temporarily rate-limited. Please wait a few seconds and try again."
+        ) from exc
+
+    return [grid_series[g_idx] for g_idx in point_to_grid]
+
+
 def fetch_hourly_forecasts(
     points: Sequence[Tuple[float, float]],
     forecast_days: int = 4,
 ) -> List[Dict]:
-    """Fetch hourly forecasts for any number of (lat, lon) points in chunked batches."""
+    """Fetch hourly forecasts from Open-Meteo, falling back to MET Norway on 429/outage."""
     if not points:
         return []
     days = max(3, min(16, int(forecast_days)))
     chunks = [points[i : i + CHUNK_SIZE] for i in range(0, len(points), CHUNK_SIZE)]
     results: List[Dict] = []
-    for idx, chunk in enumerate(chunks):
-        if idx > 0:
-            time.sleep(0.2)
-        results.extend(_fetch_chunk(chunk, days))
-    return results
+    try:
+        for idx, chunk in enumerate(chunks):
+            if idx > 0:
+                time.sleep(0.15)
+            results.extend(_fetch_chunk(chunk, days))
+        return results
+    except WeatherError as exc:
+        logger.info("Open-Meteo unavailable (%s); switching to MET Norway fallback", exc)
+        return _fetch_metno_fallback(points)
 
 
 def sample_at_timestamp(series: Dict, target_dt: datetime) -> Dict[str, float]:
